@@ -50,5 +50,33 @@ class DeriveTest(unittest.TestCase):
         self.assertEqual([day['path'] for day in converted['days']], [[0, 7.1], [7.1, 10.9, 0]])
 
 
+class RenderTest(unittest.TestCase):
+    def test_the_page_loads_nothing_from_outside(self):
+        page = build_plan.render(build_plan.apply_abbr(example()))
+        self.assertNotIn('http', page)
+        self.assertNotIn('<script', page)
+
+    def test_days_show_only_when_the_plan_has_them(self):
+        without = build_plan.render(example())
+        self.assertNotIn('class="dc"', without)
+        self.assertNotIn('最晚折返', without)
+        plan = example()
+        plan['days'] = [{'label': 'D1', 'path': [0, 7.1], 'start': '07:00', 'turnaround': {'time': '13:30', 'rule': '未到東峰就折返'}},
+                        {'label': 'D2', 'path': [7.1, 10.9, 0]}]
+        self.assertEqual(build_plan.validate(plan), [])
+        self.assertEqual(build_plan.render(plan).count('class="dc"'), 2)
+
+    def test_abbreviations_replace_names_unless_turned_off(self):
+        self.assertIn('雪山登山口', build_plan.render(example()))
+        self.assertNotIn('雪山登山口', build_plan.render(build_plan.apply_abbr(example())))
+
+    def test_every_overview_node_links_to_a_row_of_the_strip(self):
+        page = build_plan.render(example())
+        for stop in build_plan.derive(example())['nodes']:
+            anchor = build_plan.kid(stop['k'])
+            self.assertIn(f'href="#{anchor}"', page)
+            self.assertIn(f'id="{anchor}"', page)
+
+
 if __name__ == '__main__':
     unittest.main()
