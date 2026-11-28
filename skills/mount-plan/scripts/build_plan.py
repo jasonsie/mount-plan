@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """山行 — 登山計劃產生工具（里程軸路條版型）
 
-把一份計劃資料（JSON）轉成離線單檔 HTML（手機優先、無外部資源、無 JavaScript）。
+把一份計劃資料（JSON）轉成：
+  1. 離線單檔 HTML（手機優先、無外部資源、無 JavaScript）
+  2. 手機直式 PDF（由同一份 HTML 轉出）
 
 版面以里程 K 為主幹，計劃的本體是「路線」，分天是選填的疊加：
   - 頂端：一屏全程總覽圖（橫向等比 K 軸：主要節點、危險地形色段、水源、迫降點、海拔剖面）
@@ -11,11 +13,14 @@
 
 用法：
   python3 build_plan.py plan.json --check                         # 只檢查資料
-  python3 build_plan.py plan.json --out out/路線名                 # 產生 .html
+  python3 build_plan.py plan.json --out out/路線名                 # 產生 .html 與 .pdf
   python3 build_plan.py plan.json --out out/路線名 --density dense # 字級密度：compact（預設）或 dense
   python3 build_plan.py plan.json --out out/路線名 --full-names    # 不套用簡寫
+  python3 build_plan.py plan.json --out out/路線名 --no-pdf        # 只產生 HTML
+  python3 build_plan.py plan.json --out out/路線名 --shots         # 另外截圖並檢查版面
 
-資料格式見 references/02-spec.md。只需 Python 3.8 以上的標準函式庫。
+資料格式見 references/02-spec.md。只需 Python 3.8 以上的標準函式庫；
+PDF 依序使用 playwright 或系統的 Chrome／Chromium，都沒有時只產出 HTML。
 """
 import argparse, html, json, math, re, sys
 from pathlib import Path
@@ -362,11 +367,83 @@ def render(plan, density="compact"):
     return "".join(o)
 
 
+def _chrome_bin():
+    import os, shutil
+    cands = [os.environ.get("SHANXING_CHROME", ""), "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome",
+             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
+             r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+             r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"]
+    for c in cands:
+        if c and (shutil.which(c) or Path(c).is_file()):
+            return shutil.which(c) or c
+    return None
+
+
+def to_pdf(html_path, pdf_path):
+    """依序嘗試 playwright → 系統 Chrome／Chromium。成功回傳所用引擎名稱，全部失敗回傳 None。
+    環境變數 SHANXING_PDF_ENGINE=playwright|chrome 可強制指定。"""
+    import os, subprocess
+    force = os.environ.get("SHANXING_PDF_ENGINE", "")
+    uri = Path(html_path).resolve().as_uri()
+    if force in ("", "playwright"):
+        try:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                b = p.chromium.launch()
+                pg = b.new_page(); pg.goto(uri)
+                pg.pdf(path=str(pdf_path), prefer_css_page_size=True, print_background=True)
+                b.close()
+            return "playwright"
+        except Exception as ex:
+            if force: print("playwright 失敗：", ex, file=sys.stderr)
+    if force in ("", "chrome"):
+        exe = _chrome_bin()
+        if exe:
+            for flag in ("--no-pdf-header-footer", "--print-to-pdf-no-header"):
+                try:
+                    subprocess.run([exe, "--headless", "--disable-gpu", "--no-sandbox", flag,
+                                    f"--print-to-pdf={Path(pdf_path).resolve()}", uri],
+                                   check=True, capture_output=True, timeout=120)
+                    if Path(pdf_path).is_file() and Path(pdf_path).stat().st_size > 0:
+                        return "chrome"
+                except Exception:
+                    continue
+    return None
+
+
+def shots(html_path):
+    """用 playwright 截 390／360 寬與深色模式，並檢查橫向捲動與時間文字是否超出。"""
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        print("截圖：略過（需要 playwright）", file=sys.stderr); return
+    uri = Path(html_path).resolve().as_uri(); base = Path(html_path).with_suffix("")
+    js_over = "document.documentElement.scrollWidth>document.documentElement.clientWidth"
+    js_clip = "[...document.querySelectorAll('.tl span')].filter(s=>s.getBoundingClientRect().right>document.documentElement.clientWidth-1).length"
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        for w, scheme, tag in ((390, "light", "390"), (360, "light", "360"), (390, "dark", "390-dark")):
+            c = b.new_context(viewport={"width": w, "height": 844}, device_scale_factor=2, color_scheme=scheme)
+            pg = c.new_page(); pg.goto(uri)
+            out = f"{base}-{tag}.png"; pg.screenshot(path=out, full_page=True)
+            over, clip = pg.evaluate(js_over), pg.evaluate(js_clip)
+            screens = pg.evaluate("document.documentElement.scrollHeight") / 844
+            print(f"截圖：{out}（約 {screens:.1f} 個螢幕；橫向捲動 {'有' if over else '無'}；時間文字超出 {clip} 處）")
+            c.close()
+        b.close()
+
+
+def pdf_pages(pdf_path):
+    return len(re.findall(rb"/Type\s*/Page[^s]", Path(pdf_path).read_bytes()))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", action="version", version=f"build_plan {VERSION}")
     ap.add_argument("plan"); ap.add_argument("--out")
+    ap.add_argument("--shots", action="store_true", help="產出後截圖檢查（390、360 寬與深色模式），需要 playwright")
     ap.add_argument("--check", action="store_true", help="只檢查資料，不產出")
+    ap.add_argument("--no-pdf", action="store_true")
     ap.add_argument("--density", choices=["compact", "dense"], default="compact")
     ap.add_argument("--full-names", action="store_true", help="不套用 abbr 簡寫，顯示全名")
     a = ap.parse_args()
@@ -383,6 +460,16 @@ def main():
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
     h = out.with_suffix(".html"); h.write_text(render(plan, a.density), encoding="utf-8")
     print("HTML:", h, f"({h.stat().st_size / 1024:.0f} KB)")
+    if a.shots:
+        shots(h)
+    if not a.no_pdf:
+        p = out.with_suffix(".pdf"); eng = to_pdf(h, p)
+        if eng:
+            n = pdf_pages(p)
+            print("PDF :", p, f"（{n} 頁，引擎 {eng}）" + ("　⚠ 超過兩頁，建議加簡寫或精簡措辭" if n > 2 else ""))
+        else:
+            print("PDF ：未產生。找不到 playwright 或 Chrome／Chromium；請用瀏覽器開啟 HTML 後「列印成 PDF」，"
+                  "或安裝：pip install playwright && playwright install chromium", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import copy
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -76,6 +77,14 @@ class RenderTest(unittest.TestCase):
             anchor = build_plan.kid(stop['k'])
             self.assertIn(f'href="#{anchor}"', page)
             self.assertIn(f'id="{anchor}"', page)
+
+
+class PdfTest(unittest.TestCase):
+    def test_pages_are_counted_and_the_page_tree_is_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / 'two.pdf'
+            pdf.write_bytes(b'<< /Type /Pages /Count 2 >> << /Type /Page >> <</Type/Page/Parent 1 0 R>>')
+            self.assertEqual(build_plan.pdf_pages(pdf), 2)
 
 
 if __name__ == '__main__':
