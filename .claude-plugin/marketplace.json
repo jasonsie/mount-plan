@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "mount-plan-marketplace",
+  "description": "Marketplace for the mount-plan plugin: plan a Taiwan hiking route as an offline trail sheet.",
+  "owner": {
+    "name": "Jason"
+  },
+  "plugins": [
+    {
+      "name": "mount-plan",
+      "description": "Plan a Taiwan hiking route as a standard, offline, phone-sized trail sheet with hazards, water, shelter and Shanghe times.",
+      "author": {
+        "name": "Jason"
+      },
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}

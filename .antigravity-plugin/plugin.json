@@ -1,0 +1,8 @@
+{
+  "name": "mount-plan",
+  "version": "0.1.0",
+  "description": "Plan a Taiwan hiking route as a standard, offline, phone-sized trail sheet: a mileage (K) spine with hazards, water, shelter and Shanghe times, built as one HTML file and a two-page PDF.",
+  "author": {
+    "name": "Jason"
+  }
+}
