@@ -87,5 +87,28 @@ class PdfTest(unittest.TestCase):
             self.assertEqual(build_plan.pdf_pages(pdf), 2)
 
 
+class GpxTest(unittest.TestCase):
+    def test_a_gpx_file_becomes_distance_and_elevation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            gpx = Path(folder) / 'track.gpx'
+            gpx.write_text('<gpx><trk><trkseg><trkpt lat="24.00" lon="121.0"><ele>100</ele></trkpt>'
+                           '<trkpt lat="24.01" lon="121.0"><ele>150</ele></trkpt></trkseg></trk></gpx>')
+            track = build_plan.read_gpx(gpx)
+        self.assertEqual([round(km, 1) for km, _ in track], [0.0, 1.1])
+        self.assertEqual([ele for _, ele in track], [100.0, 150.0])
+
+    def test_a_track_fills_only_the_missing_elevations(self):
+        plan = example()
+        segments = plan['route']['segments']
+        known = segments[0]['ele_from']
+        segments[0]['ele_to'] = segments[1]['ele_from'] = None
+        total = sum(abs(s['k_to'] - s['k_from']) for s in segments)
+        track = [(km, 1000 + 100 * km) for km in (i * total / 200 for i in range(201))]
+        build_plan.apply_gpx(plan, track)
+        self.assertEqual(segments[0]['ele_from'], known)
+        self.assertAlmostEqual(segments[0]['ele_to'], 1200, delta=10)
+        self.assertEqual(segments[1]['ele_from'], segments[0]['ele_to'])
+
+
 if __name__ == '__main__':
     unittest.main()

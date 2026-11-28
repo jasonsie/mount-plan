@@ -18,11 +18,13 @@
   python3 build_plan.py plan.json --out out/路線名 --full-names    # 不套用簡寫
   python3 build_plan.py plan.json --out out/路線名 --no-pdf        # 只產生 HTML
   python3 build_plan.py plan.json --out out/路線名 --shots         # 另外截圖並檢查版面
+  python3 build_plan.py plan.json --out out/路線名 --gpx a.gpx     # 用 GPX 補上節點海拔
 
 資料格式見 references/02-spec.md。只需 Python 3.8 以上的標準函式庫；
 PDF 依序使用 playwright 或系統的 Chrome／Chromium，都沒有時只產出 HTML。
 """
 import argparse, html, json, math, re, sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 VERSION = "2026-11-29"
@@ -112,6 +114,41 @@ def apply_abbr(plan):
             x["name"] = f(x["name"])
     for p in plan.get("points", []):
         p["name"] = f(p["name"])
+    return plan
+
+
+# ---------- GPX：補節點海拔 ----------
+def read_gpx(path):
+    """回傳 [(累計公里, 海拔)]"""
+    pts = []
+    for el in ET.parse(path).getroot().iter():
+        if el.tag.endswith("trkpt"):
+            ele = next((c.text for c in el if c.tag.endswith("ele")), None)
+            if ele is not None:
+                pts.append((float(el.get("lat")), float(el.get("lon")), float(ele)))
+    out, d = [], 0.0
+    for i, (la, lo, el) in enumerate(pts):
+        if i:
+            la0, lo0, _ = pts[i - 1]
+            p1, p2 = math.radians(la0), math.radians(la)
+            a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lo - lo0) / 2) ** 2
+            d += 2 * 6371.0088 * math.asin(math.sqrt(a))
+        out.append((d, el))
+    return out
+
+
+def apply_gpx(plan, track):
+    """軌跡需與路線各段的行進順序一致（含回程）。依各段長度切分軌跡，替沒有海拔的節點補上海拔。"""
+    segs = plan["route"]["segments"]
+    total = sum(abs(s["k_to"] - s["k_from"]) for s in segs)
+    scale = track[-1][0] / total if total else 1
+    at = lambda dist: min(track, key=lambda p: abs(p[0] - dist))[1]
+    cur = 0.0
+    for s in segs:
+        if not num(s.get("ele_from")): s["ele_from"] = round(at(cur))
+        cur += abs(s["k_to"] - s["k_from"]) * scale
+        if not num(s.get("ele_to")): s["ele_to"] = round(at(cur))
+    plan["data_basis"] = "節點里程為查表值；缺少的節點海拔由 GPX 補上"
     return plan
 
 
@@ -443,7 +480,7 @@ def main():
     ap.add_argument("plan"); ap.add_argument("--out")
     ap.add_argument("--shots", action="store_true", help="產出後截圖檢查（390、360 寬與深色模式），需要 playwright")
     ap.add_argument("--check", action="store_true", help="只檢查資料，不產出")
-    ap.add_argument("--no-pdf", action="store_true")
+    ap.add_argument("--gpx"); ap.add_argument("--no-pdf", action="store_true")
     ap.add_argument("--density", choices=["compact", "dense"], default="compact")
     ap.add_argument("--full-names", action="store_true", help="不套用 abbr 簡寫，顯示全名")
     a = ap.parse_args()
@@ -455,6 +492,8 @@ def main():
         print("資料檢查通過"); return
     if not a.out:
         sys.exit("請用 --out 指定輸出路徑（不含副檔名）")
+    if a.gpx:
+        plan = apply_gpx(plan, read_gpx(a.gpx))
     if not a.full_names:
         plan = apply_abbr(plan)
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
