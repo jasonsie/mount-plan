@@ -21,7 +21,7 @@ tests/                                        ← tests for the generator
 |---|---|
 | Claude Code | `claude plugin marketplace add jasonsie/mount-plan`, then `claude plugin install mount-plan@mount-plan-marketplace` |
 | claude.ai | Zip the `skills/mount-plan` folder and upload it under Customize > Skills. A skill saved as `SKILL.md` alone also works: it downloads the generator and rules from this repo's `main` branch |
-| Codex, Pi, Antigravity | Through each CLI's plugin manager, as [ai-dotfiles](https://github.com/jasonsie/ai-dotfiles) does for the plugins in its `config/plugins.json` |
+| Claude Code, Codex, Pi and Antigravity at once | [agent-setup](https://github.com/jasonsie/agent-setup) installs the skill in all four |
 | Any other agent | Clone the repo and tell the agent to follow `skills/mount-plan/SKILL.md` |
 
 The generator needs Python 3.8 or later and nothing outside the standard library. A PDF also
